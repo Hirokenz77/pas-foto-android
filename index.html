@@ -1,1 +1,459 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <!-- Meta Tag agar bisa di-install ke Layar Utama Android (PWA-ready) -->
+    <meta name="theme-color" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Pas Foto Studio - 3x4 & 4x6</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Library MediaPipe Selfie Segmentation untuk Hapus Background Otomatis di Browser (Gratis & Tanpa Server) -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: #f3f4f6;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        canvas {
+            touch-action: none;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .loader {
+            border: 3px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top-color: #38bdf8;
+            width: 24px;
+            height: 24px;
+            animation: spin 0.8s linear infinite;
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen max-w-md mx-auto bg-white shadow-xl overflow-hidden">
 
+    <!-- App Bar (Android Material Style) -->
+    <header class="bg-slate-900 text-white px-4 py-3.5 flex items-center justify-between shadow-md z-10">
+        <div class="flex items-center gap-2.5">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <h1 class="font-semibold text-lg tracking-wide">Pas Foto Studio</h1>
+        </div>
+        <button id="btnDownload" disabled class="bg-sky-500 hover:bg-sky-600 disabled:bg-slate-700 disabled:text-slate-400 text-white text-sm font-medium px-3.5 py-1.5 rounded-full transition flex items-center gap-1.5 shadow">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Simpan
+        </button>
+    </header>
+
+    <!-- Workspace Area -->
+    <main class="flex-1 flex flex-col items-center justify-center p-4 bg-slate-100 relative overflow-hidden">
+        
+        <!-- Top Controls Overlay -->
+        <div class="absolute top-3 left-3 right-3 flex justify-between items-center z-10">
+            <!-- Toggle AI Hapus Background -->
+            <button id="btnToggleBgRemove" disabled class="bg-white/95 backdrop-blur text-slate-700 disabled:opacity-50 text-xs font-medium px-2.5 py-1.5 rounded-lg shadow border border-slate-200 flex items-center gap-1.5 transition">
+                <span id="aiDot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span id="bgRemoveText">Auto Hapus BG: ON</span>
+            </button>
+
+            <!-- Toggle Garis Panduan -->
+            <button id="btnToggleGuide" class="bg-white/95 backdrop-blur text-slate-700 text-xs font-medium px-2.5 py-1.5 rounded-lg shadow border border-slate-200 flex items-center gap-1">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 text-sky-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                </svg>
+                <span id="guideText">Panduan: ON</span>
+            </button>
+        </div>
+
+        <!-- Dimension Badge -->
+        <div class="mb-3 mt-6 bg-slate-800/80 text-white text-xs px-3 py-1 rounded-full font-mono tracking-wider">
+            <span id="dimLabel">3 x 4 cm (354 x 472 px)</span>
+        </div>
+
+        <!-- Canvas Container -->
+        <div class="relative flex items-center justify-center">
+            <canvas id="photoCanvas" class="rounded-sm bg-white cursor-move"></canvas>
+            
+            <!-- Placeholder saat belum ada foto -->
+            <div id="emptyState" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+                <div class="w-14 h-14 rounded-full bg-white/85 flex items-center justify-center mb-2 shadow-sm">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-7 w-7 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                </div>
+                <p class="text-xs font-medium text-slate-700 bg-white/85 px-2.5 py-1 rounded">Pilih foto untuk mulai</p>
+            </div>
+
+            <!-- Loading Overlay saat AI memproses foto -->
+            <div id="loadingOverlay" class="hidden absolute inset-0 bg-slate-900/70 backdrop-blur-xs rounded-sm flex flex-col items-center justify-center text-white p-4 text-center">
+                <div class="loader mb-2"></div>
+                <p class="text-xs font-medium">Menghapus Latar...</p>
+            </div>
+        </div>
+
+        <p class="text-[11px] text-slate-500 mt-3 text-center">
+            Geser foto untuk mengatur posisi • Gunakan slider untuk zoom
+        </p>
+    </main>
+
+    <!-- Bottom Controls Panel -->
+    <section class="bg-white border-t border-slate-200 p-4 space-y-4 z-10 shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)]">
+        
+        <!-- Row 1: Upload & Zoom -->
+        <div class="flex items-center gap-3">
+            <label class="flex-shrink-0 bg-slate-900 hover:bg-slate-800 active:scale-95 transition text-white text-xs font-medium px-3.5 py-2.5 rounded-xl cursor-pointer flex items-center gap-1.5 shadow-sm">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                </svg>
+                Pilih Foto
+                <input type="file" id="imageInput" accept="image/*" class="hidden">
+            </label>
+
+            <div class="flex-1 flex items-center gap-2 bg-slate-100 px-3 py-2 rounded-xl">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM13 10H7" />
+                </svg>
+                <input type="range" id="zoomSlider" min="0.2" max="3" step="0.02" value="1" disabled class="w-full accent-slate-900 h-1.5 bg-slate-300 rounded-lg cursor-pointer">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-slate-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+                </svg>
+            </div>
+        </div>
+
+        <!-- Row 2: Ukuran & Warna Background -->
+        <div class="grid grid-cols-2 gap-3 pt-1">
+            <!-- Ukuran Pas Foto -->
+            <div>
+                <span class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">Ukuran (cm)</span>
+                <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                    <button data-size="3x4" class="size-btn bg-white text-slate-900 shadow-sm font-semibold text-xs py-2 rounded-lg transition">
+                        3 x 4
+                    </button>
+                    <button data-size="4x6" class="size-btn text-slate-600 hover:text-slate-900 font-medium text-xs py-2 rounded-lg transition">
+                        4 x 6
+                    </button>
+                </div>
+            </div>
+
+            <!-- Pilihan Warna Background -->
+            <div>
+                <span class="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">Warna Latar</span>
+                <div class="flex items-center justify-between bg-slate-100 px-2.5 py-1.5 rounded-xl">
+                    <button data-color="#bc0f0f" title="Merah (#bc0f0f)" class="color-btn w-7 h-7 rounded-full ring-2 ring-offset-2 ring-slate-900 transition transform scale-105" style="background-color: #bc0f0f;"></button>
+                    <button data-color="#83d1da" title="Biru Muda (#83d1da)" class="color-btn w-7 h-7 rounded-full transition hover:scale-105" style="background-color: #83d1da;"></button>
+                    <button data-color="#32762b" title="Hijau (#32762b)" class="color-btn w-7 h-7 rounded-full transition hover:scale-105" style="background-color: #32762b;"></button>
+                    <button data-color="#e2ae4a" title="Kuning Emas (#e2ae4a)" class="color-btn w-7 h-7 rounded-full transition hover:scale-105" style="background-color: #e2ae4a;"></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Info Warna Terpilih -->
+        <div class="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2">
+            <span>Kode HEX: <strong id="hexDisplay" class="font-mono text-slate-700">#bc0f0f</strong></span>
+            <span>Resolusi Cetak: <strong>300 DPI</strong></span>
+        </div>
+    </section>
+
+    <script>
+        const canvas = document.getElementById('photoCanvas');
+        const ctx = canvas.getContext('2d');
+        const imageInput = document.getElementById('imageInput');
+        const zoomSlider = document.getElementById('zoomSlider');
+        const btnDownload = document.getElementById('btnDownload');
+        const btnToggleGuide = document.getElementById('btnToggleGuide');
+        const btnToggleBgRemove = document.getElementById('btnToggleBgRemove');
+        const bgRemoveText = document.getElementById('bgRemoveText');
+        const aiDot = document.getElementById('aiDot');
+        const guideText = document.getElementById('guideText');
+        const dimLabel = document.getElementById('dimLabel');
+        const hexDisplay = document.getElementById('hexDisplay');
+        const emptyState = document.getElementById('emptyState');
+        const loadingOverlay = document.getElementById('loadingOverlay');
+
+        // Standar Pas Foto 300 DPI
+        const SIZES = {
+            '3x4': { width: 354, height: 472, label: '3 x 4 cm (354 x 472 px)', displayW: 210, displayH: 280 },
+            '4x6': { width: 472, height: 709, label: '4 x 6 cm (472 x 709 px)', displayW: 190, displayH: 285 }
+        };
+
+        let state = {
+            size: '3x4',
+            bgColor: '#bc0f0f',
+            originalImage: null,
+            segmentedCanvas: null, // Menyimpan hasil potong background
+            useBgRemoval: true,
+            scale: 1,
+            offsetX: 0,
+            offsetY: 0,
+            showGuide: true,
+            isDragging: false,
+            startX: 0,
+            startY: 0
+        };
+
+        // Inisialisasi MediaPipe Selfie Segmentation
+        let selfieSegmentation = null;
+        try {
+            selfieSegmentation = new SelfieSegmentation({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`
+            });
+            selfieSegmentation.setOptions({
+                modelSelection: 1, // 1 = Landscape/General model (lebih akurat)
+                selfieMode: false
+            });
+            selfieSegmentation.onResults(onSegmentationResults);
+        } catch (err) {
+            console.warn("MediaPipe tidak dapat dimuat (mode offline):", err);
+        }
+
+        // Callback setelah AI selesai memisahkan orang & background
+        function onSegmentationResults(results) {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = results.image.width;
+            tempCanvas.height = results.image.height;
+            const tempCtx = tempCanvas.getContext('2d');
+
+            // Gambar masker segmentasi
+            tempCtx.drawImage(results.segmentationMask, 0, 0, tempCanvas.width, tempCanvas.height);
+
+            // Potong foto asli berdasarkan masker (source-in)
+            tempCtx.globalCompositeOperation = 'source-in';
+            tempCtx.drawImage(results.image, 0, 0, tempCanvas.width, tempCanvas.height);
+
+            state.segmentedCanvas = tempCanvas;
+            loadingOverlay.classList.add('hidden');
+            render();
+        }
+
+        // Inisialisasi Ukuran Canvas
+        function initCanvas() {
+            const currentSize = SIZES[state.size];
+            canvas.width = currentSize.width;
+            canvas.height = currentSize.height;
+            canvas.style.width = `${currentSize.displayW}px`;
+            canvas.style.height = `${currentSize.displayH}px`;
+            dimLabel.textContent = currentSize.label;
+            render();
+        }
+
+        // Render Canvas Utama
+        function render(isExporting = false) {
+            const { width, height } = canvas;
+
+            // 1. Gambar Background Warna Pilihan
+            ctx.fillStyle = state.bgColor;
+            ctx.fillRect(0, 0, width, height);
+
+            // 2. Pilih sumber gambar (Hasil AI tanpa BG atau Foto Asli)
+            const activeSource = (state.useBgRemoval && state.segmentedCanvas) 
+                ? state.segmentedCanvas 
+                : state.originalImage;
+
+            if (activeSource) {
+                ctx.save();
+                const imgW = activeSource.width * state.scale;
+                const imgH = activeSource.height * state.scale;
+                const drawX = (width - imgW) / 2 + state.offsetX;
+                const drawY = (height - imgH) / 2 + state.offsetY;
+                ctx.drawImage(activeSource, drawX, drawY, imgW, imgH);
+                ctx.restore();
+            }
+
+            // 3. Gambar Garis Panduan Wajah (Hanya saat preview)
+            if (state.showGuide && !isExporting) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+                ctx.setLineDash([6, 6]);
+                ctx.lineWidth = 2;
+
+                // Garis tengah vertikal
+                ctx.beginPath();
+                ctx.moveTo(width / 2, 0);
+                ctx.lineTo(width / 2, height);
+                ctx.stroke();
+
+                // Oval panduan kepala
+                ctx.beginPath();
+                ctx.ellipse(width / 2, height * 0.42, width * 0.28, height * 0.26, 0, 0, 2 * Math.PI);
+                ctx.stroke();
+
+                // Garis batas bahu
+                ctx.beginPath();
+                ctx.moveTo(width * 0.1, height * 0.78);
+                ctx.quadraticCurveTo(width / 2, height * 0.72, width * 0.9, height * 0.78);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // Handle Upload Gambar
+        imageInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = async () => {
+                    state.originalImage = img;
+                    state.segmentedCanvas = null;
+
+                    // Auto fit gambar ke canvas
+                    const scaleX = canvas.width / img.width;
+                    const scaleY = canvas.height / img.height;
+                    state.scale = Math.max(scaleX, scaleY);
+                    state.offsetX = 0;
+                    state.offsetY = 0;
+
+                    zoomSlider.min = (state.scale * 0.5).toFixed(2);
+                    zoomSlider.max = (state.scale * 3).toFixed(2);
+                    zoomSlider.value = state.scale;
+                    zoomSlider.disabled = false;
+                    btnDownload.disabled = false;
+                    btnToggleBgRemove.disabled = false;
+                    emptyState.classList.add('hidden');
+
+                    render();
+
+                    // Jalankan AI Hapus Background otomatis
+                    if (selfieSegmentation && state.useBgRemoval) {
+                        loadingOverlay.classList.remove('hidden');
+                        try {
+                            await selfieSegmentation.send({ image: img });
+                        } catch (err) {
+                            console.error("Gagal memproses segmentasi:", err);
+                            loadingOverlay.classList.add('hidden');
+                        }
+                    }
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Toggle Auto Hapus Background
+        btnToggleBgRemove.addEventListener('click', async () => {
+            state.useBgRemoval = !state.useBgRemoval;
+            bgRemoveText.textContent = `Auto Hapus BG: ${state.useBgRemoval ? 'ON' : 'OFF'}`;
+            aiDot.classList.toggle('bg-emerald-500', state.useBgRemoval);
+            aiDot.classList.toggle('bg-slate-400', !state.useBgRemoval);
+
+            if (state.useBgRemoval && !state.segmentedCanvas && state.originalImage && selfieSegmentation) {
+                loadingOverlay.classList.remove('hidden');
+                await selfieSegmentation.send({ image: state.originalImage });
+            } else {
+                render();
+            }
+        });
+
+        // Handle Zoom Slider
+        zoomSlider.addEventListener('input', (e) => {
+            state.scale = parseFloat(e.target.value);
+            render();
+        });
+
+        // Handle Ganti Ukuran (3x4 / 4x6)
+        document.querySelectorAll('.size-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.size-btn').forEach(b => {
+                    b.classList.remove('bg-white', 'text-slate-900', 'shadow-sm', 'font-semibold');
+                    b.classList.add('text-slate-600', 'font-medium');
+                });
+                btn.classList.add('bg-white', 'text-slate-900', 'shadow-sm', 'font-semibold');
+                btn.classList.remove('text-slate-600', 'font-medium');
+
+                state.size = btn.dataset.size;
+                initCanvas();
+            });
+        });
+
+        // Handle Ganti Warna Background
+        document.querySelectorAll('.color-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.color-btn').forEach(b => {
+                    b.classList.remove('ring-2', 'ring-offset-2', 'ring-slate-900', 'scale-105');
+                });
+                btn.classList.add('ring-2', 'ring-offset-2', 'ring-slate-900', 'scale-105');
+
+                state.bgColor = btn.dataset.color;
+                hexDisplay.textContent = state.bgColor;
+                render();
+            });
+        });
+
+        // Toggle Panduan Wajah
+        btnToggleGuide.addEventListener('click', () => {
+            state.showGuide = !state.showGuide;
+            guideText.textContent = `Panduan: ${state.showGuide ? 'ON' : 'OFF'}`;
+            render();
+        });
+
+        // Drag / Geser Foto (Mouse & Touch Support)
+        function getPointerPos(e) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleRatio = canvas.width / rect.width;
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return {
+                x: (clientX - rect.left) * scaleRatio,
+                y: (clientY - rect.top) * scaleRatio
+            };
+        }
+
+        function startDrag(e) {
+            if (!state.originalImage) return;
+            state.isDragging = true;
+            const pos = getPointerPos(e);
+            state.startX = pos.x - state.offsetX;
+            state.startY = pos.y - state.offsetY;
+        }
+
+        function doDrag(e) {
+            if (!state.isDragging) return;
+            e.preventDefault();
+            const pos = getPointerPos(e);
+            state.offsetX = pos.x - state.startX;
+            state.offsetY = pos.y - state.startY;
+            render();
+        }
+
+        function endDrag() {
+            state.isDragging = false;
+        }
+
+        canvas.addEventListener('mousedown', startDrag);
+        window.addEventListener('mousemove', doDrag);
+        window.addEventListener('mouseup', endDrag);
+
+        canvas.addEventListener('touchstart', startDrag, { passive: false });
+        window.addEventListener('touchmove', doDrag, { passive: false });
+        window.addEventListener('touchend', endDrag);
+
+        // Download Hasil Pas Foto
+        btnDownload.addEventListener('click', () => {
+            if (!state.originalImage) return;
+            render(true);
+            const link = document.createElement('a');
+            const colorCode = state.bgColor.replace('#', '');
+            link.download = `PasFoto_${state.size}_${colorCode}.jpg`;
+            link.href = canvas.toDataURL('image/jpeg', 0.95);
+            link.click();
+            render(false);
+        });
+
+        // Mulai aplikasi
+        initCanvas();
+    </script>
+</body>
+</html>
